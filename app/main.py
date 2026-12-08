@@ -1,12 +1,40 @@
 
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
 
-from app.api.routes.groundwater import router as groundwater_router
+from fastapi import FastAPI
+from app.api.routes.nwdp import router as nwdp_router
+
+from app.services.nwdp_scheduler import nwdp_scheduler
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Manage AquaViz application startup and shutdown.
+    """
+
+    # STARTUP
+    print("Starting AquaViz backend...")
+
+    # Start NWDP background scheduler.
+    # Initial country-wide refresh runs automatically.
+    nwdp_scheduler.start()
+
+    print("NWDP scheduler started.")
+
+    yield
+
+    # SHUTDOWN
+    print("Shutting down AquaViz backend...")
+
+    await nwdp_scheduler.stop()
+
+    print("NWDP scheduler stopped.")
+
 
 app = FastAPI(
     title="AquaViz API",
-    description="On-demand groundwater monitoring and resource evaluation",
+    description="Groundwater Monitoring and Resource Evaluation",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 
@@ -20,7 +48,10 @@ async def root():
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+    }
 
 
-app.include_router(groundwater_router)
+# NWDP endpoints
+app.include_router(nwdp_router)
