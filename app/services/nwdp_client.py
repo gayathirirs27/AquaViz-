@@ -22,14 +22,18 @@ def create_nwdp_client() -> httpx.AsyncClient:
     )
 
 
-async def fetch_latest_nwdp_reading(
+async def fetch_latest_nwdp_readings(
     client: httpx.AsyncClient,
     resource_id: str,
     station_name: str,
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]]:
     """
-    Fetch the latest available groundwater reading
+    Fetch the latest two candidate groundwater readings
     for one station from a specific NWDP resource.
+
+    Records are initially ordered by descending _id.
+    Actual acquisition timestamps are compared later
+    in the collector.
     """
 
     params = {
@@ -38,7 +42,7 @@ async def fetch_latest_nwdp_reading(
             "Station": station_name
         }),
         "sort": "_id desc",
-        "limit": 1,
+        "limit": 2,
     }
 
     response = await client.get(
@@ -61,24 +65,25 @@ async def fetch_latest_nwdp_reading(
     if not isinstance(records, list):
         raise ValueError("Invalid records format in NWDP response.")
 
-    if not records:
-        return None
+    valid_records = []
 
-    record = records[0]
+    for record in records:
 
-    if not isinstance(record, dict):
-        raise ValueError("Invalid NWDP record format.")
+        if not isinstance(record, dict):
+            continue
 
-    returned_station = record.get("Station", "")
+        returned_station = record.get("Station", "")
 
-    if (
-        not isinstance(returned_station, str)
-        or returned_station.strip().casefold()
-        != station_name.strip().casefold()
-    ):
-        raise ValueError(
-            f"Station mismatch: requested '{station_name}', "
-            f"received '{returned_station}'."
-        )
+        if (
+            not isinstance(returned_station, str)
+            or returned_station.strip().casefold()
+            != station_name.strip().casefold()
+        ):
+            raise ValueError(
+                f"Station mismatch: requested '{station_name}', "
+                f"received '{returned_station}'."
+            )
 
-    return record
+        valid_records.append(record)
+
+    return valid_records
