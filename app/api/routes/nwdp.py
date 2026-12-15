@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -124,17 +125,109 @@ async def get_station_metadata(state_name: str):
 @router.get("/readings/{state_name}")
 async def get_latest_readings(state_name: str):
     """
-    Return only the latest cached groundwater readings.
-
-    Each station record contains exactly:
-    id, station, state, district, lat, long, gwl, timestamp.
+    Return latest and previous cached groundwater readings
+    for every station in the requested state.
     """
-    readings = await nwdp_cache.get_state(state_name)
+
+    # Validate that the state exists.
+    state_data = get_state_metadata(state_name)
+    actual_state_name = state_data.get("state")
+
+    readings = await nwdp_cache.get_state_with_two_readings(
+        actual_state_name
+    )
+
     return readings
 
 
 # --------------------------------------------------
-# 4. KERALA STORAGE CHANGE API
+# 4. STATE GROUNDWATER SUMMARY API
+# --------------------------------------------------
+
+@router.get("/summary/{state_name}")
+async def get_state_summary(state_name: str):
+    """
+    Return station counts and latest groundwater statistics
+    for the requested state.
+
+    Statistics use valid GWL values between -50 and 1 metres,
+    inclusive. Only the latest observation per station is used.
+    """
+
+    # Load metadata to get the actual state name and total stations.
+    state_data = get_state_metadata(state_name)
+
+    actual_state_name = state_data.get("state")
+    total_stations = len(state_data.get("stations", []))
+
+    # Retrieve existing observations from the in-memory cache.
+    cached_stations = await nwdp_cache.get_station_observations(
+        actual_state_name
+    )
+
+    stations_with_readings = 0
+    valid_latest_gwl = []
+
+    for station in cached_stations.values():
+
+        readings = station.get("readings") or {}
+
+        if not readings:
+            continue
+
+        # The station has at least one cached observation.
+        stations_with_readings += 1
+
+        # Select only the latest observation.
+        latest_timestamp = max(readings.keys())
+        gwl = readings[latest_timestamp]
+
+        if gwl is None:
+            continue
+
+        try:
+            gwl = float(gwl)
+        except (TypeError, ValueError):
+            continue
+
+        # Exclude NaN, infinity and values outside the valid range.
+        if not math.isfinite(gwl):
+            continue
+
+        if -50 <= gwl <= 1:
+            valid_latest_gwl.append(gwl)
+
+    # Calculate aggregate statistics.
+    if valid_latest_gwl:
+        average_gwl = round(
+            sum(valid_latest_gwl) / len(valid_latest_gwl), 2
+        )
+        minimum_gwl = round(min(valid_latest_gwl), 2)
+        maximum_gwl = round(max(valid_latest_gwl), 2)
+    else:
+        average_gwl = None
+        minimum_gwl = None
+        maximum_gwl = None
+
+    stations_without_readings = max(
+        0, total_stations - stations_with_readings
+    )
+
+    return {
+        "source": "NWDP",
+        "state": actual_state_name,
+        "summary": {
+            "total_stations": total_stations,
+            "stations_with_readings": stations_with_readings,
+            "stations_without_readings": stations_without_readings,
+            "average": average_gwl,
+            "minimum": minimum_gwl,
+            "maximum": maximum_gwl,
+        },
+    }
+
+# --------------------------------------------------
+# 5. KERALA STORAGE CHANGE API
 # --------------------------------------------------
 
 @router.get("/kerala/storage-change")
@@ -179,7 +272,7 @@ async def get_kerala_storage_change(
 
 
 # --------------------------------------------------
-# 5. CACHE STATUS API
+# 6. CACHE STATUS API
 # --------------------------------------------------
 
 @router.get("/status")

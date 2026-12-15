@@ -98,6 +98,62 @@ class NWDPCache:
             "timestamp": latest_timestamp,
         }
 
+    def format_latest_two_readings(self, station: dict) -> dict | None:
+        """Format a station with its latest and previous cached observations."""
+
+        readings = station.get("readings") or {}
+
+        if not readings:
+            return None
+
+        timestamps = sorted(readings.keys(), reverse=True)
+
+        latest_timestamp = timestamps[0]
+        previous_timestamp = (
+            timestamps[1] if len(timestamps) > 1 else None
+        )
+
+        return {
+            "id": station.get("station_id"),
+            "station": station.get("station"),
+            "state": station.get("state"),
+            "district": station.get("district"),
+            "lat": station.get("lat"),
+            "long": station.get("long"),
+            "latest": {
+                "gwl": readings[latest_timestamp],
+                "timestamp": latest_timestamp,
+            },
+            "previous": (
+                {
+                    "gwl": readings[previous_timestamp],
+                    "timestamp": previous_timestamp,
+                }
+                if previous_timestamp is not None
+                else None
+            ),
+        }
+
+    async def get_state_with_two_readings(self, state_name: str):
+        """Return latest and previous cached observations per station."""
+
+        async with self._lock:
+
+            stations = self._station_observation_cache.get(
+                state_name, {}
+            )
+
+            result = []
+
+            for station in stations.values():
+
+                formatted = self.format_latest_two_readings(station)
+
+                if formatted is not None:
+                    result.append(formatted)
+
+            return result
+
     async def get_state(self, state_name: str):
         """
         Return the latest reading for every cached station in a state.
